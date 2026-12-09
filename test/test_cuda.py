@@ -787,42 +787,6 @@ print(t.is_pinned())
         finally:
             torch.cuda.memory._set_memory_metadata("")
 
-    def test_memory_stats(self):
-        gc.collect()
-        torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
-        torch.cuda.reset_accumulated_memory_stats()
-        prev_allocated = torch.accelerator.memory_allocated()
-        prev_reserved = torch.accelerator.memory_reserved()
-        prev_max_allocated = torch.accelerator.max_memory_allocated()
-        prev_max_reserved = torch.accelerator.max_memory_reserved()
-        self.assertEqual(prev_allocated, prev_max_allocated)
-        self.assertEqual(prev_reserved, prev_max_reserved)
-        # Activate 1kB memory
-        prev_active_current = torch.accelerator.memory_stats()[
-            "active_bytes.all.current"
-        ]
-        tmp = torch.randn(256, device="cuda")
-        # Detect if the current active memory is 1kB
-        self.assertEqual(
-            torch.accelerator.memory_stats()["active_bytes.all.current"],
-            1024 + prev_active_current,
-        )
-        self.assertEqual(torch.accelerator.memory_stats()["active_bytes.all.freed"], 0)
-        del tmp
-        gc.collect()
-        torch.accelerator.empty_cache()
-        self.assertEqual(
-            torch.accelerator.memory_stats()["active_bytes.all.current"],
-            prev_active_current,
-        )
-        self.assertEqual(
-            torch.accelerator.memory_stats()["active_bytes.all.freed"], 1024
-        )
-        torch.accelerator.reset_peak_memory_stats()
-        self.assertEqual(torch.accelerator.max_memory_allocated(), prev_max_allocated)
-        self.assertEqual(torch.accelerator.max_memory_reserved(), prev_max_reserved)
-
     def test_check_error(self):
         # Assert this call doesn't raise.
         torch.cuda.check_error(0)
@@ -2448,39 +2412,6 @@ print(mem_after_first, mem_after_set, torch.cuda.memory_allocated())
             try_realloc = torch.cuda.FloatTensor([10, 10])
 
         self.assertNotEqual(try_realloc.data_ptr(), data_ptr)
-
-    def test_device_context_manager(self):
-        prev_device = torch.cuda.current_device()
-        with torch.accelerator.device_index(None):
-            self.assertEqual(torch.cuda.current_device(), prev_device)
-        self.assertEqual(torch.cuda.current_device(), prev_device)
-        with torch.accelerator.device_index(0):
-            self.assertEqual(torch.cuda.current_device(), 0)
-        self.assertEqual(torch.cuda.current_device(), prev_device)
-
-    @unittest.skipIf(not TEST_MULTIGPU, "only one GPU detected")
-    def test_multi_device_context_manager(self):
-        src_device = 0
-        dst_device = 1
-        torch.cuda.set_device(src_device)
-        with torch.accelerator.device_index(dst_device):
-            self.assertEqual(torch.cuda.current_device(), 1)
-        self.assertEqual(torch.cuda.current_device(), src_device)
-
-    @unittest.skipIf(not TEST_MULTIGPU, "only one GPU detected")
-    def test_multi_device_stream_context_manager(self):
-        src_device = 0
-        dst_device = 1
-        torch.cuda.set_device(src_device)
-        src_prev_stream = torch.cuda.current_stream(src_device)
-        dst_prev_stream = torch.cuda.current_stream(dst_device)
-        with torch.cuda.Stream(dst_device) as dst_stream:
-            self.assertEqual(dst_device, torch.cuda.current_device())
-            self.assertEqual(dst_stream, torch.cuda.current_stream())
-            self.assertEqual(src_prev_stream, torch.cuda.current_stream(src_device))
-        self.assertEqual(src_device, torch.cuda.current_device())
-        self.assertEqual(src_prev_stream, torch.cuda.current_stream())
-        self.assertEqual(dst_prev_stream, torch.cuda.current_stream(dst_device))
 
     @unittest.skipIf(not TEST_MULTIGPU, "only one GPU detected")
     def test_event_elapsed_time_restores_device_on_error(self):

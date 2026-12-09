@@ -31,6 +31,16 @@ from torch.testing._internal.common_cuda import IS_JETSON, IS_WINDOWS
 from torch.testing._internal.common_utils import run_tests
 
 
+if torch.cuda.is_available():
+    # test_accelerator.py generates TestAcceleratorCUDA only when CUDA is
+    # available (instantiate_device_type_tests queries torch.cuda.is_available()
+    # at import time), and importing test_accelerator unconditionally would
+    # call its own sys.exit() on a host with no accelerator at all. Guarding
+    # on the same availability check test_accelerator.py itself uses keeps
+    # this import safe everywhere test_cuda's own classes are.
+    from test_accelerator import TestAcceleratorCUDA  # noqa: F401
+
+
 # Restore prior env state. EXPANDABLE_SEGMENTS has already been resolved at
 # import time above; the runtime allocator is forced into expandable mode
 # via _set_allocator_settings in __main__ below.

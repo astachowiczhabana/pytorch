@@ -928,39 +928,6 @@ print(torch.xpu.is_initialized())
         ):
             handle = e9.ipc_handle()
 
-    def test_device_context_manager(self):
-        prev_device = torch.xpu.current_device()
-        with torch.accelerator.device_index(None):
-            self.assertEqual(torch.xpu.current_device(), prev_device)
-        self.assertEqual(torch.xpu.current_device(), prev_device)
-        with torch.accelerator.device_index(0):
-            self.assertEqual(torch.xpu.current_device(), 0)
-        self.assertEqual(torch.xpu.current_device(), prev_device)
-
-    @unittest.skipIf(not TEST_MULTIXPU, "only one GPU detected")
-    def test_multi_device_context_manager(self):
-        src_device = 0
-        dst_device = 1
-        torch.xpu.set_device(src_device)
-        with torch.accelerator.device_index(dst_device):
-            self.assertEqual(torch.xpu.current_device(), 1)
-        self.assertEqual(torch.xpu.current_device(), src_device)
-
-    @unittest.skipIf(not TEST_MULTIXPU, "only one GPU detected")
-    def test_multi_device_stream_context_manager(self):
-        src_device = 0
-        dst_device = 1
-        torch.xpu.set_device(src_device)
-        src_prev_stream = torch.xpu.current_stream(src_device)
-        dst_prev_stream = torch.xpu.current_stream(dst_device)
-        with torch.xpu.Stream(dst_device) as dst_stream:
-            self.assertEqual(dst_device, torch.xpu.current_device())
-            self.assertEqual(dst_stream, torch.xpu.current_stream())
-            self.assertEqual(src_prev_stream, torch.xpu.current_stream(src_device))
-        self.assertEqual(src_device, torch.xpu.current_device())
-        self.assertEqual(src_prev_stream, torch.xpu.current_stream())
-        self.assertEqual(dst_prev_stream, torch.xpu.current_stream(dst_device))
-
     @unittest.skipIf(not HAS_PYZES, "pyzes is required for this test")
     def test_sleep(self):
         # clock_rate() returns MHz; multiply by 1e6 to get ~1 second of device cycles.
@@ -1187,42 +1154,6 @@ print(torch.xpu.is_initialized())
             )
         )
         del a
-
-    def test_memory_stats(self):
-        gc.collect()
-        torch.xpu.empty_cache()
-        torch.xpu.reset_peak_memory_stats()
-        torch.xpu.reset_accumulated_memory_stats()
-        prev_allocated = torch.accelerator.memory_allocated()
-        prev_reserved = torch.accelerator.memory_reserved()
-        prev_max_allocated = torch.accelerator.max_memory_allocated()
-        prev_max_reserved = torch.accelerator.max_memory_reserved()
-        self.assertEqual(prev_allocated, prev_max_allocated)
-        self.assertEqual(prev_reserved, prev_max_reserved)
-        # Activate 1kB memory
-        prev_active_current = torch.accelerator.memory_stats()[
-            "active_bytes.all.current"
-        ]
-        tmp = torch.randn(256, device="xpu")
-        # Detect if the current active memory is 1kB
-        self.assertEqual(
-            torch.accelerator.memory_stats()["active_bytes.all.current"],
-            1024 + prev_active_current,
-        )
-        self.assertEqual(torch.accelerator.memory_stats()["active_bytes.all.freed"], 0)
-        del tmp
-        gc.collect()
-        torch.accelerator.empty_cache()
-        self.assertEqual(
-            torch.accelerator.memory_stats()["active_bytes.all.current"],
-            prev_active_current,
-        )
-        self.assertEqual(
-            torch.accelerator.memory_stats()["active_bytes.all.freed"], 1024
-        )
-        torch.accelerator.reset_peak_memory_stats()
-        self.assertEqual(torch.accelerator.max_memory_allocated(), prev_max_allocated)
-        self.assertEqual(torch.accelerator.max_memory_reserved(), prev_max_reserved)
 
     def test_mem_get_info(self):
         torch.xpu.synchronize()

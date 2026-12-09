@@ -1001,6 +1001,14 @@ if __name__ == "__main__":
             env = os.environ.copy()
             env.pop("CI", None)
             env.pop("TEST_SHOWLOCALS", None)
+            # run_test.py launches the nested pytest with "-p no:xdist", so a
+            # CI-set PYTEST_ADDOPTS carrying xdist-only options (--dist,
+            # --tx, --max-worker-restart) makes the child's own pytest
+            # argument parser reject them. _FIXTURE_CHILD_ENV already drops
+            # these for the other subprocess fixtures above; do the same here.
+            env.pop("PYTEST_ADDOPTS", None)
+            env.pop("PYTEST_PLUGINS", None)
+            env.pop("PYTEST_DISABLE_PLUGIN_AUTOLOAD", None)
             test_mode_prefixes = ("PYTORCH_TEST_WITH_", "PYTORCH_TEST_SKIP_")
             for flag in [k for k in env if k.startswith(test_mode_prefixes)]:
                 del env[flag]

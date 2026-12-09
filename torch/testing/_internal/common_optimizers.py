@@ -1876,6 +1876,25 @@ optim_db: list[OptimizerInfo] = [
                 "TestOptimRenewed",
                 "test_fused_matches_forloop",
             ),
+            # Note on tolerances:
+            # test_fused_cpu_matches_device_Adam_xpu_float16
+            # Mismatched elements: 1 / 3 (33.3%)
+            # Greatest absolute difference: 1.86e-05 at index (2,) (up to 1e-05 allowed)
+            # Greatest relative difference: 0.022 at index (2,) (up to 0.001 allowed)
+            # XPU's fused kernel computes exp_avg/exp_avg_sq without the fma
+            # (fused multiply-add) CUDA's kernel uses, so it is not as tightly
+            # rounded as the CUDA fused kernel is against the CPU fused kernel.
+            # See https://github.com/intel/torch-xpu-ops/issues/6525.
+            DecorateInfo(
+                toleranceOverride(
+                    {
+                        torch.float16: tol(atol=5e-3, rtol=5e-3),
+                    }
+                ),
+                "TestOptimRenewed",
+                "test_fused_cpu_matches_device",
+                device_type="xpu",
+            ),
         ),
         skips=(
             DecorateInfo(

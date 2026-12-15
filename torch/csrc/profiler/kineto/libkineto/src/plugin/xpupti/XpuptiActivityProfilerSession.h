@@ -150,7 +150,14 @@ class XpuptiActivityProfilerSession
   int64_t profilerEndTs_{0};
   std::unordered_map<int64_t, int64_t> cpuCorrelationMap_;
   std::unordered_map<int64_t, int64_t> userCorrelationMap_;
-  std::unordered_map<int64_t, const ITraceActivity*> correlatedPtiActivities_;
+  // The runtime and/or driver record seen so far for a correlation id, kept
+  // until the device record(s) it submitted have been checked against it.
+  struct CorrelatedHostActivities {
+    const ITraceActivity* runtime{nullptr};
+    const ITraceActivity* driver{nullptr};
+  };
+  std::unordered_map<int64_t, CorrelatedHostActivities>
+      correlatedPtiActivities_;
   std::map<
       std::tuple<int32_t, int32_t, int64_t>,
       libkineto::GenericTraceActivity*>

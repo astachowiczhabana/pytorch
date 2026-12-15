@@ -14,6 +14,7 @@
 
 #include "src/plugin/xpupti/XpuptiProfilerMacros.h"
 
+#include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
 #include <cstddef>
@@ -692,6 +693,158 @@ TEST_F(XpuptiActivityHandlersTest, PeerToPeerMemcpyIsGpuMemcpy) {
       std::optional<int64_t>{activity.deviceId()});
   EXPECT_TRUE(
       activity.getMetadataValue(XpuMetadataFields::kToDevice).has_value());
+}
+
+// --- checkTimestampOrder tests ---
+
+// A SYCL submit (XPU_RUNTIME), its nested Level Zero append (XPU_DRIVER) and
+// the kernel they submit all carry the same correlation id. Processed in
+// their natural arrival order -- runtime, then driver, then kernel, which is
+// also their chronological order here -- nothing is out of order and no
+// error is logged.
+TEST_F(XpuptiActivityHandlersTest, CheckTimestampOrderRuntimeFirstNoError) {
+  constexpr uint32_t kCorrelationId = 61;
+
+  pti_view_record_api runtime_record{};
+  runtime_record._view_kind._view_kind = PTI_VIEW_RUNTIME_API;
+  runtime_record._start_timestamp = 100;
+  runtime_record._end_timestamp = 150;
+  runtime_record._process_id = 1;
+  runtime_record._thread_id = 7;
+  runtime_record._correlation_id = kCorrelationId;
+  runtime_record._api_id = 84;
+  runtime_record._api_group = static_cast<pti_api_group_id>(1);
+
+  pti_view_record_api driver_record{};
+  driver_record._view_kind._view_kind = PTI_VIEW_DRIVER_API;
+  driver_record._start_timestamp = 110;
+  driver_record._end_timestamp = 140;
+  driver_record._process_id = 1;
+  driver_record._thread_id = 7;
+  driver_record._correlation_id = kCorrelationId;
+  driver_record._api_id = 84;
+  driver_record._api_group = static_cast<pti_api_group_id>(1);
+
+  KN::pti_view_record_kernel_t kernel_record{};
+  kernel_record._view_kind._view_kind = PTI_VIEW_DEVICE_GPU_KERNEL;
+  kernel_record._name = "gemm_kernel";
+  kernel_record._start_timestamp = 200;
+  kernel_record._end_timestamp = 260;
+  kernel_record._thread_id = 7;
+  kernel_record._correlation_id = kCorrelationId;
+  kernel_record._sycl_queue_id = 3;
+  kernel_record._kernel_id = 9;
+
+  mockApi_.records.push_back(&runtime_record._view_kind);
+  mockApi_.records.push_back(&driver_record._view_kind);
+  mockApi_.records.push_back(&kernel_record._view_kind);
+
+  auto session = processAndGetSession();
+  EXPECT_TRUE(session->errors().empty())
+      << fmt::format("{}", fmt::join(session->errors(), ","));
+}
+
+// The regression this guards: PTI can deliver the driver record ahead of the
+// runtime record that encloses it -- the buffer arrival order, not the
+// timestamp order; all three timestamps stay chronologically correct, same
+// as the test above. Before the fix, checkTimestampOrder kept whichever host
+// record was inserted into correlatedPtiActivities_ first and compared every
+// later record for the same correlation id -- including the kernel -- only
+// against that one. A device record always starts after the driver call
+// that submitted it, so with the driver stored first the kernel "lost" the
+// comparison every time, logging a bogus error on every trace with this
+// arrival order.
+TEST_F(XpuptiActivityHandlersTest, CheckTimestampOrderDriverFirstNoError) {
+  constexpr uint32_t kCorrelationId = 62;
+
+  pti_view_record_api driver_record{};
+  driver_record._view_kind._view_kind = PTI_VIEW_DRIVER_API;
+  driver_record._start_timestamp = 110;
+  driver_record._end_timestamp = 140;
+  driver_record._process_id = 1;
+  driver_record._thread_id = 7;
+  driver_record._correlation_id = kCorrelationId;
+  driver_record._api_id = 84;
+  driver_record._api_group = static_cast<pti_api_group_id>(1);
+
+  pti_view_record_api runtime_record{};
+  runtime_record._view_kind._view_kind = PTI_VIEW_RUNTIME_API;
+  runtime_record._start_timestamp = 100;
+  runtime_record._end_timestamp = 150;
+  runtime_record._process_id = 1;
+  runtime_record._thread_id = 7;
+  runtime_record._correlation_id = kCorrelationId;
+  runtime_record._api_id = 84;
+  runtime_record._api_group = static_cast<pti_api_group_id>(1);
+
+  KN::pti_view_record_kernel_t kernel_record{};
+  kernel_record._view_kind._view_kind = PTI_VIEW_DEVICE_GPU_KERNEL;
+  kernel_record._name = "gemm_kernel";
+  kernel_record._start_timestamp = 200;
+  kernel_record._end_timestamp = 260;
+  kernel_record._thread_id = 7;
+  kernel_record._correlation_id = kCorrelationId;
+  kernel_record._sycl_queue_id = 3;
+  kernel_record._kernel_id = 9;
+
+  // Arrival order: driver, then runtime, then kernel.
+  mockApi_.records.push_back(&driver_record._view_kind);
+  mockApi_.records.push_back(&runtime_record._view_kind);
+  mockApi_.records.push_back(&kernel_record._view_kind);
+
+  auto session = processAndGetSession();
+  EXPECT_TRUE(session->errors().empty())
+      << fmt::format("{}", fmt::join(session->errors(), ","));
+}
+
+// A genuinely out-of-order device record (it starts before the runtime call
+// that submitted it) must still be reported, with an accurate ns difference
+// and the kernel's own device/queue -- not the host record's pid/tid, which
+// deviceId()/resourceId() return for XPU_RUNTIME/XPU_DRIVER records.
+TEST_F(XpuptiActivityHandlersTest, CheckTimestampOrderDetectsRealOutOfOrder) {
+  constexpr uint32_t kCorrelationId = 63;
+
+  pti_view_record_api runtime_record{};
+  runtime_record._view_kind._view_kind = PTI_VIEW_RUNTIME_API;
+  runtime_record._start_timestamp = 500;
+  runtime_record._end_timestamp = 550;
+  runtime_record._process_id = 1;
+  runtime_record._thread_id = 7;
+  runtime_record._correlation_id = kCorrelationId;
+  runtime_record._api_id = 84;
+  runtime_record._api_group = static_cast<pti_api_group_id>(1);
+
+  KN::pti_view_record_kernel_t kernel_record{};
+  kernel_record._view_kind._view_kind = PTI_VIEW_DEVICE_GPU_KERNEL;
+  kernel_record._name = "gemm_kernel";
+  // Starts 200ns before the runtime call that submitted it -- impossible,
+  // and exactly what this check exists to catch.
+  kernel_record._start_timestamp = 300;
+  kernel_record._end_timestamp = 360;
+  kernel_record._thread_id = 7;
+  kernel_record._correlation_id = kCorrelationId;
+  kernel_record._sycl_queue_id = 3;
+  kernel_record._kernel_id = 9;
+
+  mockApi_.records.push_back(&runtime_record._view_kind);
+  mockApi_.records.push_back(&kernel_record._view_kind);
+
+  auto session = processAndGetSession();
+  auto traceBuffer = session->getTraceBuffer();
+  ASSERT_EQ(traceBuffer->activities.size(), 2);
+  const auto& kernel_activity = *traceBuffer->activities[1];
+
+  const auto& errors = session->errors();
+  ASSERT_EQ(errors.size(), 1) << fmt::format("{}", fmt::join(errors, ","));
+  EXPECT_NE(errors[0].find("by 200ns"), std::string::npos) << errors[0];
+  EXPECT_NE(
+      errors[0].find("Device: " + std::to_string(kernel_activity.deviceId())),
+      std::string::npos)
+      << errors[0];
+  EXPECT_NE(
+      errors[0].find("Queue: " + std::to_string(kernel_activity.resourceId())),
+      std::string::npos)
+      << errors[0];
 }
 
 // --- Overhead Activity Tests ---

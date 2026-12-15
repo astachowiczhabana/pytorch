@@ -45,27 +45,48 @@ void XpuptiActivityProfilerSession::removeCorrelatedPtiActivities(
 }
 
 void XpuptiActivityProfilerSession::checkTimestampOrder(
-    const ITraceActivity* act1) {
-  auto [it, inserted] =
-      correlatedPtiActivities_.insert({act1->correlationId(), act1});
-  if (inserted) {
+    const ITraceActivity* act) {
+  // A launch has up to three records sharing a correlation id: the runtime
+  // (SYCL submit), the driver (its nested Level Zero append) and the device
+  // op (kernel/memcpy/memset) it submits. Runtime and driver are both host
+  // records with nothing to compare them against each other for, so just
+  // remember them and wait for the device record(s) their correlation id
+  // submits.
+  if (act->type() == ActivityType::XPU_RUNTIME) {
+    correlatedPtiActivities_[act->correlationId()].runtime = act;
+    return;
+  }
+  if (act->type() == ActivityType::XPU_DRIVER) {
+    correlatedPtiActivities_[act->correlationId()].driver = act;
     return;
   }
 
-  const ITraceActivity* act2 = it->second;
-  if (act2->type() == ActivityType::XPU_RUNTIME) {
-    std::swap(act1, act2);
+  // A device record: compare it with the host record that actually
+  // submitted it, giving the runtime record the same precedence ac2gFlowRole
+  // does -- the driver record stands in only when the runtime view isn't
+  // traced. Without a host record for this correlation id there is nothing
+  // to check against.
+  const auto it = correlatedPtiActivities_.find(act->correlationId());
+  if (it == correlatedPtiActivities_.end()) {
+    return;
   }
-  if (act1->timestamp() > act2->timestamp()) {
-    std::string err_msg;
-    err_msg += "GPU op timestamp (" + std::to_string(act2->timestamp());
-    err_msg += ") < runtime timestamp (" + std::to_string(act1->timestamp());
-    err_msg += ") by " + std::to_string(act1->timestamp() - act2->timestamp());
-    err_msg += "us Name: " + act2->name();
-    err_msg += " Device: " + std::to_string(act2->deviceId());
-    err_msg += " Queue: " + std::to_string(act2->resourceId());
-    errors_.push_back(err_msg);
+  const ITraceActivity* host =
+      it->second.runtime != nullptr ? it->second.runtime : it->second.driver;
+  if (host == nullptr || act->timestamp() >= host->timestamp()) {
+    return;
   }
+
+  const char* host_kind =
+      host->type() == ActivityType::XPU_RUNTIME ? "runtime" : "driver";
+  std::string err_msg;
+  err_msg += "GPU op timestamp (" + std::to_string(act->timestamp());
+  err_msg += ") < " + std::string(host_kind) + " timestamp (" +
+      std::to_string(host->timestamp());
+  err_msg += ") by " + std::to_string(host->timestamp() - act->timestamp());
+  err_msg += "ns Name: " + act->name();
+  err_msg += " Device: " + std::to_string(act->deviceId());
+  err_msg += " Queue: " + std::to_string(act->resourceId());
+  errors_.push_back(err_msg);
 }
 
 inline bool XpuptiActivityProfilerSession::outOfRange(

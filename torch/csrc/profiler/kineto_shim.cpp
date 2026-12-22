@@ -70,7 +70,6 @@ const ActivityTypeMap kXpuTypes{
     // shrunk, and a bare ProfilerActivity.CPU must not add it back.
     {libkineto::ActivityType::XPU_RUNTIME,           "XPU_RUNTIME"},
     {libkineto::ActivityType::XPU_DRIVER,            "XPU_DRIVER"},
-    {libkineto::ActivityType::XPU_SYNC,              "XPU_SYNC"},
     {libkineto::ActivityType::OVERHEAD,              "OVERHEAD"},
 };
 
@@ -471,6 +470,13 @@ void prepareTrace(
     } else {
       // Trace default XPU activity types
       insertActivities(torch::autograd::profiler::ActivityType::XPU, kXpuTypes);
+    }
+    // XPU_SYNC records host-side waits (e.g. zeDeviceSynchronize) and is
+    // mapped to DeviceType::XPU, so key_averages() adds it on top of kernel
+    // and memcpy time in "Self XPU time total". Gate it the same way CUDA
+    // gates CUDA_SYNC: opt-in only, not part of kXpuTypes' defaults.
+    if (config.enable_cuda_sync_events || get_cuda_sync_enabled()) {
+      k_activities.insert(libkineto::ActivityType::XPU_SYNC);
     }
   }
   if (has_mtia_activity) {

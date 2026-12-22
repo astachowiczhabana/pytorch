@@ -3618,6 +3618,52 @@ with open(sys.argv[1], "w") as f:
         self.assertGreater(raw_device_us, 0, "Expected real device activity")
         self.assertEqual(benchmark_device_us, raw_device_us, atol=1e-6, rtol=0)
 
+    @onlyAccelerator
+    @unittest.skipIf(not kineto_available(), "Kineto is required")
+    def test_sync_events_not_collected_by_default(self, device):
+        """Host-side synchronization (e.g. xpuDeviceSynchronize/cudaDeviceSynchronize)
+        must stay out of the device activity set unless explicitly requested through
+        `_ExperimentalConfig(enable_cuda_sync_events=True)`, on every backend. Collecting
+        it unconditionally double-counts: it is mapped to the same DeviceType as real
+        kernels/memcpys (kineto_shim.cpp's deviceTypeFromActivity), so key_averages()
+        adds its host-wait duration on top of device execution time in
+        "Self <device> time total", which can then exceed the profiled window's wall
+        time (PYTORCHDGQ-10497)."""
+        device_type = device.split(":")[0]
+
+        def workload():
+            x = torch.ones(1, device=device)
+            torch.add(x, x)
+            torch.accelerator.synchronize()
+            torch.add(x, x)
+
+        def sync_categories(exp_config):
+            with profile(
+                activities=get_profiler_activities(device_type),
+                experimental_config=exp_config,
+            ) as prof:
+                workload()
+            with TemporaryFileName(mode="w+") as fname:
+                prof.export_chrome_trace(fname)
+                with open(fname) as f:
+                    events = json.load(f)["traceEvents"]
+            return {
+                e.get("cat")
+                for e in events
+                if e.get("cat") is not None and "sync" in str(e.get("cat")).lower()
+            }
+
+        self.assertEqual(
+            sync_categories(None),
+            set(),
+            "sync events must not be collected without enable_cuda_sync_events",
+        )
+        self.assertNotEqual(
+            sync_categories(_ExperimentalConfig(enable_cuda_sync_events=True)),
+            set(),
+            "enable_cuda_sync_events=True should still collect sync events",
+        )
+
 
 instantiate_device_type_tests(TestProfilerDevice, globals(), allow_xpu=True)
 

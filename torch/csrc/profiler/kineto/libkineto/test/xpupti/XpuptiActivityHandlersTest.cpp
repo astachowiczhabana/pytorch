@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
 #include <optional>
 
@@ -143,6 +144,28 @@ TEST_F(XpuptiActivityHandlersTest, SessionMetadataIncludesPtiVersion) {
   const auto metadata = session.getMetadata();
   ASSERT_TRUE(metadata.contains("xpupti_version"));
   EXPECT_FALSE(metadata.at("xpupti_version").empty());
+}
+
+// KINETOP-80: with ptiFlushAllViews2 (PTI-647) available, stop() polls
+// XpuptiActivityApi::drainActivitiesAfterStop() for a short, bounded time to
+// collect the records of operations that were still running at the disable.
+// No shipped PTI has ptiFlushAllViews2 yet, so that loop must not run at
+// all here -- there is no pending_operations count to poll -- and stop()
+// takes the single flush it always took, not the poll budget.
+TEST_F(XpuptiActivityHandlersTest, StopReturnsPromptlyWithoutFlush2Support) {
+  KN::XpuptiActivityProfilerSession session(
+      mockApi_, "__test_profiler__", config_, activityTypes_);
+  session.start();
+
+  const auto t0 = std::chrono::steady_clock::now();
+  session.stop();
+  const auto elapsed = std::chrono::steady_clock::now() - t0;
+
+  EXPECT_LT(elapsed, std::chrono::milliseconds(20))
+      << "stop() took "
+      << std::chrono::duration<double, std::milli>(elapsed).count()
+      << " ms -- longer than a single flush should take without "
+         "ptiFlushAllViews2; did it start polling?";
 }
 
 // --- Communication Activity Tests ---

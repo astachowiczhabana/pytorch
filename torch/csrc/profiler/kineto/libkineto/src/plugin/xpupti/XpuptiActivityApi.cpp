@@ -12,12 +12,14 @@
 #include "XpuptiActivityBuffer.h"
 #include "XpuptiProfilerMacros.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <ostream>
 #include <span>
 #include <system_error>
+#include <thread>
 
 #include <pti/pti.h>
 
@@ -134,7 +136,59 @@ ActivitiesStats XpuptiActivityApi::processActivities(
 }
 
 void XpuptiActivityApi::flushActivities() {
+#if PTI_VERSION_AT_LEAST(1, 4)
+  // ptiFlushAllViews2 (PTI-647) behaves as ptiFlushAllViews while any View
+  // is enabled, and additionally delivers the records of operations that
+  // completed after the last ptiViewDisable when all Views are disabled --
+  // ptiFlushAllViews does not. PTI_ERROR_NOT_IMPLEMENTED means the loaded
+  // library predates the headers, or is the API-only build of the call
+  // (PTI PR #1431 before #1408); fall back to the call every PTI version
+  // has.
+  const auto status =
+      ptiFlushAllViews2(PTI_FLUSH_FLAG_NONE, &pendingOperations_);
+  if (status == pti_result::PTI_ERROR_NOT_IMPLEMENTED) {
+    pendingOperations_ = -1;
+    XPUPTI_CALL(ptiFlushAllViews());
+    return;
+  }
+  XPUPTI_CALL(status, "ptiFlushAllViews2");
+#else
   XPUPTI_CALL(ptiFlushAllViews());
+#endif
+}
+
+void XpuptiActivityApi::drainActivitiesAfterStop() {
+#if PTI_VERSION_AT_LEAST(1, 4)
+  // A short, bounded poll: ptiFlushAllViews2 does not wait for running
+  // operations, so this is what lets the still-running ones at stop() catch
+  // up before the session is processed. The limit is a judgement call, not
+  // a measured number; revisit if a reviewer wants a different one.
+  constexpr auto kPollInterval = std::chrono::milliseconds(2);
+  constexpr auto kPollLimit = std::chrono::milliseconds(50);
+  const auto deadline = std::chrono::steady_clock::now() + kPollLimit;
+  flushActivities();
+  while (pendingOperations_ > 0 &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(kPollInterval);
+    flushActivities();
+  }
+#else
+  flushActivities();
+#endif
+}
+
+void XpuptiActivityApi::discardStaleActivities() {
+#if PTI_VERSION_AT_LEAST(1, 4)
+  // Flushed while this session's Views are still disabled (called from the
+  // constructor, before enableXpuptiActivities()): delivers the records of
+  // the session before that completed since its own disable. Discard them
+  // here rather than letting them reach this session's own
+  // activityBuffers(), mixed in with records of work this session did not
+  // run.
+  flushActivities();
+  std::lock_guard<std::mutex> guard(mutex_);
+  readyGpuTraceBuffers_.reset();
+#endif
 }
 
 void XpuptiActivityApi::clearActivities() {

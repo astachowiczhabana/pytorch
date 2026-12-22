@@ -49,6 +49,23 @@ class XpuptiActivityApi {
   void clearActivities();
   void flushActivities();
 
+  // Call after disablePtiActivities(), while the session is stopping: polls
+  // ptiFlushAllViews2 for the records of operations that were still running
+  // at the disable and have completed since, up to a short time limit. A
+  // plain flushActivities() (PTI older than PTI-647, or a library built
+  // without the implementation) is not polled, since repeating it cannot
+  // change the result.
+  void drainActivitiesAfterStop();
+
+  // Call from the session constructor, before enableXpuptiActivities():
+  // flushes and discards whatever ptiFlushAllViews2 delivers while the
+  // Views are still disabled. Those records belong to the session that just
+  // stopped (XpuptiActivityProfilerSession::outOfRange() would drop them as
+  // outside this session's capture window anyway); without this call PTI
+  // would instead hand them to this session's own activityBuffers() call,
+  // mixed in with its own records.
+  void discardStaleActivities();
+
   virtual std::unique_ptr<XpuptiActivityBufferMap> activityBuffers();
 
   virtual ActivitiesStats processActivities(
@@ -60,6 +77,10 @@ class XpuptiActivityApi {
   std::unique_ptr<XpuptiActivityBufferMap> readyGpuTraceBuffers_;
   std::mutex mutex_;
   bool externalCorrelationEnabled_{false};
+  // Set by flushActivities() from ptiFlushAllViews2's pending_operations
+  // output; -1 when the last flush did not report one (PTI older than
+  // PTI-647, or ptiFlushAllViews2 returned PTI_ERROR_NOT_IMPLEMENTED).
+  int64_t pendingOperations_{-1};
 
   std::size_t processActivitiesForBuffer(
       std::uint8_t* buf,

@@ -42,6 +42,14 @@ XpuptiActivityProfilerSession::XpuptiActivityProfilerSession(
       tracedTypes_(activity_types),
       name_(name) {
   enumDeviceUUIDs();
+  // Discard whatever the session before left pending at its stop(): with
+  // ptiFlushAllViews2 (PTI-647) those records would otherwise reach this
+  // session's own activityBuffers() once the Views below are enabled, mixed
+  // in with this session's own work. Only here, not in
+  // toggleCollectionDynamic(true): records of work that completes while this
+  // session's own Views are toggled off belong to this session, not to the
+  // one before it.
+  xpti_.discardStaleActivities();
   xpti_.enableXpuptiActivities(tracedTypes_);
 }
 
@@ -57,6 +65,13 @@ void XpuptiActivityProfilerSession::start() {
 
 void XpuptiActivityProfilerSession::stop() {
   xpti_.disablePtiActivities(tracedTypes_);
+  // With ptiFlushAllViews2 (PTI-647), give operations that were still
+  // running at the disable above a short, bounded chance to complete and be
+  // collected into this session rather than being lost between this trace
+  // and the next (KINETOP-80). A plain ptiFlushAllViews (older PTI) cannot
+  // be helped by retrying, so this degrades to the single flush
+  // processTrace() would do anyway.
+  xpti_.drainActivitiesAfterStop();
   profilerEndTs_ = libkineto::timeSinceEpoch(std::chrono::system_clock::now());
 }
 

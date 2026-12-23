@@ -196,6 +196,46 @@ TEST_F(XpuptiActivityHandlersTest, CommunicationActivityFields) {
       std::optional<uint64_t>{99});
 }
 
+#if PTI_VERSION_AT_LEAST(1, 3)
+// PTI 1.3 delivers PTI_VIEW_COMMUNICATION as pti_view_record_comms_v2; built
+// against older headers this test does not exist, matching the v1 output the
+// other Communication Activity tests check (KINETOP-82).
+TEST_F(XpuptiActivityHandlersTest, CommunicationActivityV2Fields) {
+  pti_view_record_comms_v2 comms_record{};
+  comms_record._view_kind._view_kind = PTI_VIEW_COMMUNICATION;
+  comms_record._name = "allgatherv_large";
+  comms_record._start_timestamp = 300;
+  comms_record._end_timestamp = 500;
+  comms_record._process_id = 10;
+  comms_record._thread_id = 77;
+  comms_record._communicator_id = 1;
+  comms_record._parent_communicator_id = 42;
+  comms_record._rank = 1;
+  comms_record._sequence_number = 7;
+
+  mockApi_.records.push_back(
+      reinterpret_cast<const pti_view_record_base*>(&comms_record));
+
+  auto traceBuffer = processAndGetTrace();
+  ASSERT_EQ(traceBuffer->activities.size(), 1);
+
+  auto& activity = *traceBuffer->activities[0];
+  EXPECT_EQ(activity.name(), "xccl::allgatherv_large");
+  EXPECT_EQ(
+      activity.getMetadataValue(XpuMetadataFields::kCommunicatorId),
+      std::optional<uint64_t>{1});
+  EXPECT_EQ(
+      activity.getMetadataValue(XpuMetadataFields::kParentCommunicatorId),
+      std::optional<uint64_t>{42});
+  EXPECT_EQ(
+      activity.getMetadataValue(XpuMetadataFields::kRank),
+      std::optional<uint64_t>{1});
+  EXPECT_EQ(
+      activity.getMetadataValue(XpuMetadataFields::kSequenceNumber),
+      std::optional<uint64_t>{7});
+}
+#endif
+
 TEST_F(XpuptiActivityHandlersTest, CommunicationActivityOutOfRange) {
   pti_view_record_comms comms_record{};
   comms_record._view_kind._view_kind = PTI_VIEW_COMMUNICATION;

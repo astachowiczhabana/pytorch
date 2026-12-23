@@ -198,7 +198,13 @@ inline constexpr MetadataField<uint64_t> kNumberWaitEvents{
 inline constexpr MetadataField<uint64_t> kOverheadApiId{"overhead api id"};
 inline constexpr MetadataField<uint64_t> kOverheadCost{"overhead cost"};
 inline constexpr MetadataField<uint64_t> kOverheadCount{"overhead count"};
+// PTI 1.3+ only: pti_view_record_comms_v2 fields (see PTI_VERSION_AT_LEAST(1,
+// 3) in XpuptiActivityHandlers.cpp's handleCommunicationActivity).
+inline constexpr MetadataField<uint64_t> kParentCommunicatorId{
+    "Parent_communicator_id"};
+inline constexpr MetadataField<uint64_t> kRank{"Rank"};
 inline constexpr MetadataField<int64_t> kReturnCode{"Return_code"};
+inline constexpr MetadataField<uint64_t> kSequenceNumber{"Sequence_number"};
 inline constexpr MetadataField<uint64_t> kSourceLineNumber{
     "source_line_number"};
 inline constexpr MetadataField<int64_t> kStream{"stream"};

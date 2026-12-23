@@ -433,6 +433,25 @@ void XpuptiActivityProfilerSession::handleCommunicationActivity(
       XpuFields::kCommunicatorId,
       static_cast<uint64_t>(activity_record._communicator_id));
 
+#if PTI_VERSION_AT_LEAST(1, 3)
+  // PTI 1.3 always delivers PTI_VIEW_COMMUNICATION as pti_view_record_comms_v2,
+  // an extension of pti_view_record_comms with identical leading layout (see
+  // the PTI_STATIC_ASSERT next to its definition in pti_view.h), so the extra
+  // fields can be read by reinterpreting the same record. Building against
+  // PTI 1.1 or 1.2 headers compiles this block out and leaves the v1 output
+  // unchanged.
+  const auto* activity_record_v2 =
+      reinterpret_cast<const pti_view_record_comms_v2*>(activity);
+  comms_activity.addMetadata(
+      XpuFields::kParentCommunicatorId,
+      static_cast<uint64_t>(activity_record_v2->_parent_communicator_id));
+  comms_activity.addMetadata(
+      XpuFields::kRank, static_cast<uint64_t>(activity_record_v2->_rank));
+  comms_activity.addMetadata(
+      XpuFields::kSequenceNumber,
+      static_cast<uint64_t>(activity_record_v2->_sequence_number));
+#endif
+
   if (outOfRange(&comms_activity)) {
     traceBuffer_.span.opCount -= 1;
     traceBuffer_.activities.pop_back();
